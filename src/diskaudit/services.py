@@ -1,7 +1,7 @@
 """Application use cases. Depend on domain + ports only."""
 
 from .domain import Finding, Step, human
-from .ports import OutputPort, PromptPort, SystemPort
+from .ports import OutputPort, ProgressPort, PromptPort, SystemPort
 
 
 def _disk_lines(system: SystemPort, disks: list[str]) -> list[str]:
@@ -27,29 +27,33 @@ def _show(out: OutputPort, step: Step, f: Finding, verbose: bool) -> None:
 
 
 class ReportService:
-    def __init__(self, system: SystemPort, out: OutputPort, disks: list[str]) -> None:
-        self.system, self.out, self.disks = system, out, disks
+    def __init__(self, system: SystemPort, out: OutputPort, progress: ProgressPort, disks: list[str]) -> None:
+        self.system, self.out, self.progress, self.disks = system, out, progress, disks
 
     def execute(self, steps: list[Step], verbose: bool = False) -> None:
         for line in _disk_lines(self.system, self.disks):
             self.out.write(line)
         total = 0
         for step in steps:
-            f = step.check()
+            with self.progress.task(f"Checking {step.name}..."):
+                f = step.check()
             _show(self.out, step, f, verbose)
             total += f.reclaimable
         self.out.write(f"known reclaimable: ~{human(total)}")
 
 
 class CleanService:
-    def __init__(self, system: SystemPort, out: OutputPort, prompt: PromptPort, disks: list[str]) -> None:
-        self.system, self.out, self.prompt, self.disks = system, out, prompt, disks
+    def __init__(
+        self, system: SystemPort, out: OutputPort, prompt: PromptPort, progress: ProgressPort, disks: list[str]
+    ) -> None:
+        self.system, self.out, self.prompt, self.progress, self.disks = system, out, prompt, progress, disks
 
     def execute(self, steps: list[Step]) -> None:
         for line in _disk_lines(self.system, self.disks):
             self.out.write(line)
         for step in steps:
-            f = step.check()
+            with self.progress.task(f"Checking {step.name}..."):
+                f = step.check()
             _show(self.out, step, f, verbose=True)
             if not f.applicable:
                 continue

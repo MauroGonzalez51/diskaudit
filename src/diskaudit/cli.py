@@ -4,7 +4,7 @@ import argparse
 import sys
 
 from .adapters.system import DryRunSystem, LocalSystem
-from .adapters.ui import AutoYesPrompt, ConsoleOutput, QuestionaryPrompt
+from .adapters.ui import AutoYesPrompt, ConsoleOutput, QuestionaryPrompt, SpinnerProgress
 from .domain import Step
 from .ports import SystemPort
 from .services import CleanService, ReportService
@@ -58,9 +58,9 @@ def main() -> None:
 
     if args.cmd == "report":
         system = LocalSystem()
-        ReportService(system, out, args.disk or DISKS).execute(_build_steps(args, system), args.verbose)
+        ReportService(system, out, SpinnerProgress(), args.disk or DISKS).execute(_build_steps(args, system), args.verbose)
         return
 
     system = DryRunSystem() if args.dry_run else LocalSystem()
     prompt = AutoYesPrompt() if args.yes else QuestionaryPrompt()
-    CleanService(system, out, prompt, args.disk or DISKS).execute(_build_steps(args, system))
+    CleanService(system, out, prompt, SpinnerProgress(), args.disk or DISKS).execute(_build_steps(args, system))

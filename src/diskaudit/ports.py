@@ -1,5 +1,6 @@
 """Ports: what the core needs from the outside world."""
 
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -42,3 +43,9 @@ class PromptPort(Protocol):
 
 class OutputPort(Protocol):
     def write(self, line: str) -> None: ...
+
+
+class ProgressPort(Protocol):
+    def task(self, label: str) -> AbstractContextManager[None]:
+        """Show activity (e.g. a spinner) while the block runs."""
+        ...
