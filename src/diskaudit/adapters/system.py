@@ -44,6 +44,9 @@ class LocalSystem:
     def running_kernel(self) -> str:
         return platform.release()
 
+    def home(self) -> str:
+        return os.path.expanduser("~")
+
     def disk_usage(self, path: str = "/") -> DiskUsage:
         u = shutil.disk_usage(path)
         return DiskUsage(u.total, u.used, u.free)

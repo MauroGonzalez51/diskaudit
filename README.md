@@ -19,7 +19,14 @@ uv run diskaudit clean -y                  # skip confirmations
 uv run diskaudit report --add NAME "CHECK" "RUN"   # ad-hoc step
 ```
 
-Steps: `pacman-cache`, `journal`, `kernel-modules`, `dkms`, `pacman-orphans`, `flatpak`.
+Steps (run `diskaudit list` for details):
+
+- System: `pacman-cache`, `journal`, `kernel-modules`, `dkms`, `pacman-orphans`, `flatpak`, `coredumps`
+- Home: `home-cache`, `gradle`, `cargo`, `maven`, `npm`, `uv`, `trash`
+- Docker: `docker`, `docker-volumes`
+- Report only: `big-files`
+
+`docker-volumes` deletes data, so it runs only when named explicitly. `--disk PATH` (repeatable) sets which mounts are shown; default is `/` and `/home`.
 
 ## Extend
 

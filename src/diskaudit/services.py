@@ -4,9 +4,15 @@ from .domain import Finding, Step, human
 from .ports import OutputPort, PromptPort, SystemPort
 
 
-def _disk_line(system: SystemPort) -> str:
-    u = system.disk_usage("/")
-    return f"/ : {human(u.used)} used of {human(u.total)} ({u.used * 100 // u.total}%), {human(u.free)} free"
+def _disk_lines(system: SystemPort, disks: list[str]) -> list[str]:
+    lines, seen = [], set()
+    for path in disks:
+        u = system.disk_usage(path)
+        if u in seen:  # same filesystem listed twice (e.g. /home not a separate mount)
+            continue
+        seen.add(u)
+        lines.append(f"{path} : {human(u.used)} used of {human(u.total)} ({u.used * 100 // u.total}%), {human(u.free)} free")
+    return lines
 
 
 def _show(out: OutputPort, step: Step, f: Finding, verbose: bool) -> None:
@@ -21,11 +27,12 @@ def _show(out: OutputPort, step: Step, f: Finding, verbose: bool) -> None:
 
 
 class ReportService:
-    def __init__(self, system: SystemPort, out: OutputPort) -> None:
-        self.system, self.out = system, out
+    def __init__(self, system: SystemPort, out: OutputPort, disks: list[str]) -> None:
+        self.system, self.out, self.disks = system, out, disks
 
     def execute(self, steps: list[Step], verbose: bool = False) -> None:
-        self.out.write(_disk_line(self.system))
+        for line in _disk_lines(self.system, self.disks):
+            self.out.write(line)
         total = 0
         for step in steps:
             f = step.check()
@@ -35,21 +42,23 @@ class ReportService:
 
 
 class CleanService:
-    def __init__(self, system: SystemPort, out: OutputPort, prompt: PromptPort) -> None:
-        self.system, self.out, self.prompt = system, out, prompt
+    def __init__(self, system: SystemPort, out: OutputPort, prompt: PromptPort, disks: list[str]) -> None:
+        self.system, self.out, self.prompt, self.disks = system, out, prompt, disks
 
     def execute(self, steps: list[Step]) -> None:
-        self.out.write(_disk_line(self.system))
+        for line in _disk_lines(self.system, self.disks):
+            self.out.write(line)
         for step in steps:
             f = step.check()
             _show(self.out, step, f, verbose=True)
             if not f.applicable:
                 continue
-            if not self.prompt.confirm(f"Run '{step.name}'?"):
+            if not self.prompt.confirm(f"Run '{step.name}'?{' (DESTRUCTIVE)' if step.destructive else ''}"):
                 self.out.write("  skipped")
                 continue
             try:
                 step.run(f)
             except Exception as e:  # one failed step must not block the rest
                 self.out.write(f"  FAILED: {e}")
-        self.out.write(_disk_line(self.system))
+        for line in _disk_lines(self.system, self.disks):
+            self.out.write(line)

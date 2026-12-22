@@ -30,6 +30,7 @@ class Step(ABC):
     name: ClassVar[str]
     description: ClassVar[str]
     needs_root: ClassVar[bool] = False
+    destructive: ClassVar[bool] = False  # only runs when named explicitly
 
     def __init__(self, system: SystemPort) -> None:
         self.system = system

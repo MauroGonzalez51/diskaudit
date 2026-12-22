@@ -10,12 +10,16 @@ from .ports import SystemPort
 from .services import CleanService, ReportService
 from .steps import REGISTRY, CommandStep
 
+DISKS = ["/", "/home"]
+
 
 def _build_steps(args: argparse.Namespace, system: SystemPort) -> list[Step]:
     unknown = [n for n in args.steps if n not in REGISTRY]
     if unknown:
         sys.exit(f"unknown step(s): {', '.join(unknown)}. See `diskaudit list`.")
-    steps: list[Step] = [REGISTRY[n](system) for n in (args.steps or REGISTRY)]
+    # Destructive steps run only when named explicitly.
+    names = args.steps or [n for n, c in REGISTRY.items() if not c.destructive]
+    steps: list[Step] = [REGISTRY[n](system) for n in names]
     steps += [CommandStep(system, *spec) for spec in args.add or []]
     return steps
 
@@ -26,6 +30,7 @@ def _parser() -> argparse.ArgumentParser:
 
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("steps", nargs="*", help="step names (default: all)")
+    common.add_argument("--disk", action="append", help="mount to show usage for (default: / and /home)")
     common.add_argument(
         "--add", nargs=3, action="append", metavar=("NAME", "CHECK_CMD", "RUN_CMD"),
         help="ad-hoc step: CHECK_CMD lists items (exit 0 + output = applicable), RUN_CMD acts",
@@ -53,9 +58,9 @@ def main() -> None:
 
     if args.cmd == "report":
         system = LocalSystem()
-        ReportService(system, out).execute(_build_steps(args, system), args.verbose)
+        ReportService(system, out, args.disk or DISKS).execute(_build_steps(args, system), args.verbose)
         return
 
     system = DryRunSystem() if args.dry_run else LocalSystem()
     prompt = AutoYesPrompt() if args.yes else QuestionaryPrompt()
-    CleanService(system, out, prompt).execute(_build_steps(args, system))
+    CleanService(system, out, prompt, args.disk or DISKS).execute(_build_steps(args, system))

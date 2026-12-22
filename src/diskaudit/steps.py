@@ -1,6 +1,7 @@
 """Predefined steps. Registration order is execution order. Uses ports only."""
 
 import re
+from typing import ClassVar
 
 from .domain import Finding, Step, human
 from .ports import SystemPort
@@ -129,6 +130,197 @@ class FlatpakUnused(Step):
 
     def run(self, finding: Finding) -> None:
         self.act(["flatpak", "uninstall", "--unused", "--system", "-y"])
+
+
+def _parse_size(text: str) -> int:
+    """Docker-style sizes ('1.2GB', '300kB'), decimal units."""
+    m = re.match(r"\s*([\d.]+)\s*([kKMGT]?)B", text)
+    if not m:
+        return 0
+    mult = {"": 1, "k": 10**3, "K": 10**3, "M": 10**6, "G": 10**9, "T": 10**12}[m[2]]
+    return int(float(m[1]) * mult)
+
+
+class PathStep(Step):
+    """Delete a directory under $HOME, or only its contents."""
+
+    rel_path: ClassVar[str]
+    contents_only: ClassVar[bool] = False
+
+    def _path(self) -> str:
+        return f"{self.system.home()}/{self.rel_path}"
+
+    def _children(self) -> list[str]:
+        path = self._path()
+        return [f"{path}/{c}" for c in self.system.listdir(path)]
+
+    def check(self) -> Finding:
+        children = self._children()
+        sizes = sorted(((self.system.path_size(c), c) for c in children), reverse=True)
+        total = sum(s for s, _ in sizes)
+        items = [f"{human(s)}  {c}" for s, c in sizes[:10]]
+        return Finding(bool(children) and total > 0, f"{human(total)} in ~/{self.rel_path}", total, items)
+
+    def run(self, finding: Finding) -> None:
+        if self.contents_only:
+            children = self._children()
+            if children:
+                self.act(["rm", "-rf", "--", *children])
+        else:
+            self.act(["rm", "-rf", "--", self._path()])
+
+
+@register
+class HomeCache(PathStep):
+    name = "home-cache"
+    description = "Empty ~/.cache (apps rebuild it)"
+    rel_path = ".cache"
+    contents_only = True
+
+
+@register
+class GradleCache(PathStep):
+    name = "gradle"
+    description = "Delete ~/.gradle/caches (next build re-downloads)"
+    rel_path = ".gradle/caches"
+
+
+@register
+class CargoRegistry(PathStep):
+    name = "cargo"
+    description = "Delete ~/.cargo/registry (next build re-downloads)"
+    rel_path = ".cargo/registry"
+
+
+@register
+class MavenRepo(PathStep):
+    name = "maven"
+    description = "Delete ~/.m2/repository (next build re-downloads)"
+    rel_path = ".m2/repository"
+
+
+@register
+class Trash(PathStep):
+    name = "trash"
+    description = "Empty ~/.local/share/Trash"
+    rel_path = ".local/share/Trash"
+    contents_only = True
+
+
+@register
+class NpmCache(Step):
+    name = "npm"
+    description = "npm cache clean --force"
+
+    def check(self) -> Finding:
+        if not self.system.has_binary("npm"):
+            return Finding(False, "npm missing")
+        size = self.system.path_size(f"{self.system.home()}/.npm/_cacache")
+        return Finding(size > 0, f"npm cache {human(size)}", size)
+
+    def run(self, finding: Finding) -> None:
+        self.act(["npm", "cache", "clean", "--force"])
+
+
+@register
+class UvCache(Step):
+    name = "uv"
+    description = "uv cache prune (removes only unused entries)"
+
+    def check(self) -> Finding:
+        if not self.system.has_binary("uv"):
+            return Finding(False, "uv missing")
+        path = self.system.capture(["uv", "cache", "dir"]).stdout.strip()
+        size = self.system.path_size(path) if path else 0
+        return Finding(size > 0, f"uv cache {human(size)} (prune frees only unused part)", 0)
+
+    def run(self, finding: Finding) -> None:
+        self.act(["uv", "cache", "prune"])
+
+
+@register
+class Coredumps(Step):
+    name = "coredumps"
+    description = "Delete systemd coredumps"
+    needs_root = True
+    path = "/var/lib/systemd/coredump"
+
+    def check(self) -> Finding:
+        files = [f"{self.path}/{f}" for f in self.system.listdir(self.path)]
+        size = sum(self.system.file_size(f) for f in files)
+        return Finding(bool(files), f"{len(files)} coredumps", size, files[:20])
+
+    def run(self, finding: Finding) -> None:
+        files = [f"{self.path}/{f}" for f in self.system.listdir(self.path)]
+        if files:
+            self.act(["rm", "-f", "--", *files])
+
+
+@register
+class DockerPrune(Step):
+    name = "docker"
+    description = "Prune stopped containers, dangling images and build cache (not volumes)"
+
+    def check(self) -> Finding:
+        if not self.system.has_binary("docker"):
+            return Finding(False, "docker missing")
+        r = self.system.capture(
+            ["docker", "system", "df", "--format", "{{.Type}}\t{{.Size}}\t{{.Reclaimable}}"]
+        )
+        if r.returncode != 0:
+            return Finding(False, "docker unavailable (daemon down or no permission)")
+        items, total = [], 0
+        for line in r.stdout.splitlines():
+            kind, size, reclaim = (line.split("\t") + ["", "", ""])[:3]
+            items.append(f"{kind}: {size} ({reclaim} reclaimable)")
+            if kind != "Local Volumes":
+                total += _parse_size(reclaim)
+        return Finding(total > 0, "docker reclaimable (excluding volumes)", total, items)
+
+    def run(self, finding: Finding) -> None:
+        self.act(["docker", "system", "prune", "-f"])
+
+
+@register
+class DockerVolumes(Step):
+    name = "docker-volumes"
+    description = "DESTRUCTIVE: delete unused docker volumes (data loss)"
+    destructive = True
+
+    def check(self) -> Finding:
+        if not self.system.has_binary("docker"):
+            return Finding(False, "docker missing")
+        r = self.system.capture(["docker", "volume", "ls", "-q", "-f", "dangling=true"])
+        if r.returncode != 0:
+            return Finding(False, "docker unavailable (daemon down or no permission)")
+        vols = r.stdout.split()
+        return Finding(bool(vols), f"{len(vols)} unused volumes", 0, vols)
+
+    def run(self, finding: Finding) -> None:
+        self.act(["docker", "volume", "prune", "-f"])
+
+
+@register
+class BigFiles(Step):
+    """Report only: never applicable, so clean never touches anything."""
+
+    name = "big-files"
+    description = "List largest files in $HOME (report only)"
+    min_mb = 500
+
+    def check(self) -> Finding:
+        r = self.system.capture(
+            ["find", self.system.home(), "-xdev", "-type", "f", "-size", f"+{self.min_mb}M", "-printf", "%s %p\n"]
+        )
+        rows = sorted(
+            ((int(l.split(" ", 1)[0]), l.split(" ", 1)[1]) for l in r.stdout.splitlines() if " " in l),
+            reverse=True,
+        )
+        return Finding(False, f"{len(rows)} files over {self.min_mb}M (report only)", 0,
+                       [f"{human(s)}  {p}" for s, p in rows[:15]])
+
+    def run(self, finding: Finding) -> None:
+        pass
 
 
 class CommandStep(Step):
