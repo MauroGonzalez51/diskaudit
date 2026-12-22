@@ -1,0 +1,19 @@
+[project]
+name = "diskaudit"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "MauroGonzalez51", email = "mauroalonso.g.f2004@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "questionary>=2.1.1",
+]
+
+[project.scripts]
+diskaudit = "diskaudit:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
